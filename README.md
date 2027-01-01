@@ -86,12 +86,3 @@ UART communication is used between Arduino and ESP32.
 
 Developed an embedded IoT-based soil monitoring and classification prototype integrating sensor interfacing, UART communication, machine learning inference on ESP32 and Telegram notifications.
 
-## Author
-
-Santhosh Kumar
-
-Electronics and Communication Engineering
-
-## Note
-
-This is an academic prototype. Classification performance depends on sensor calibration, dataset quality and model validation.
