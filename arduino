@@ -1,0 +1,163 @@
+#include <OneWire.h>
+#include <DallasTemperature.h>
+#include <SoftwareSerial.h>
+
+// ---------- SENSOR PINS ----------
+#define MQ4_PIN A0
+#define MQ135_PIN A1
+#define MQ136_PIN A2
+#define MQ137_PIN A3
+#define MOISTURE_PIN A4
+
+#define DS18B20_PIN 2
+
+// ---------- UART COMMUNICATION ----------
+// Arduino TX -> ESP32 RX GPIO 16
+// Arduino RX <- ESP32 TX GPIO 17
+#define ESP_RX 10
+#define ESP_TX 11
+
+SoftwareSerial espSerial(ESP_RX, ESP_TX);
+
+// ---------- TEMPERATURE SENSOR ----------
+OneWire oneWire(DS18B20_PIN);
+DallasTemperature temperatureSensor(&oneWire);
+
+// ---------- FILTER VARIABLES ----------
+float filteredMQ4 = 0;
+float filteredMQ135 = 0;
+float filteredMQ136 = 0;
+float filteredMQ137 = 0;
+float filteredMoisture = 0;
+
+bool firstReading = true;
+
+// ---------- SENSOR AVERAGING ----------
+float readAverage(int pin)
+{
+    long total = 0;
+
+    for (int i = 0; i < 25; i++)
+    {
+        total += analogRead(pin);
+        delay(10);
+    }
+
+    return total / 25.0;
+}
+
+// ---------- FILTER ----------
+float applyFilter(float previous, float current)
+{
+    return previous * 0.7 + current * 0.3;
+}
+
+// ---------- SETUP ----------
+void setup()
+{
+    Serial.begin(115200);
+
+    // Software UART to ESP32
+    espSerial.begin(9600);
+
+    temperatureSensor.begin();
+
+    Serial.println("Soil Monitoring System Started");
+
+    delay(2000);
+}
+
+// ---------- MAIN LOOP ----------
+void loop()
+{
+    // Read gas sensors
+    float mq4 = readAverage(MQ4_PIN);
+    float mq135 = readAverage(MQ135_PIN);
+    float mq136 = readAverage(MQ136_PIN);
+    float mq137 = readAverage(MQ137_PIN);
+
+    // Read soil moisture
+    float moisture = readAverage(MOISTURE_PIN);
+
+    // Read temperature
+    temperatureSensor.requestTemperatures();
+    float temp = temperatureSensor.getTempCByIndex(0);
+
+    // Apply filtering
+    if (firstReading)
+    {
+        filteredMQ4 = mq4;
+        filteredMQ135 = mq135;
+        filteredMQ136 = mq136;
+        filteredMQ137 = mq137;
+        filteredMoisture = moisture;
+
+        firstReading = false;
+    }
+    else
+    {
+        filteredMQ4 = applyFilter(filteredMQ4, mq4);
+        filteredMQ135 = applyFilter(filteredMQ135, mq135);
+        filteredMQ136 = applyFilter(filteredMQ136, mq136);
+        filteredMQ137 = applyFilter(filteredMQ137, mq137);
+        filteredMoisture = applyFilter(filteredMoisture, moisture);
+    }
+
+    // Convert analog moisture reading to percentage
+    // Calibrate these values using your actual sensor.
+    float moisturePercent = map(
+        (int)filteredMoisture,
+        1023,
+        0,
+        0,
+        100
+    );
+
+    moisturePercent = constrain(moisturePercent, 0, 100);
+
+    // Check temperature sensor
+    if (temp == DEVICE_DISCONNECTED_C)
+    {
+        Serial.println("Temperature sensor disconnected");
+        delay(1000);
+        return;
+    }
+
+    // Send data to ESP32
+    espSerial.print(filteredMQ4);
+    espSerial.print(",");
+    espSerial.print(filteredMQ135);
+    espSerial.print(",");
+    espSerial.print(filteredMQ136);
+    espSerial.print(",");
+    espSerial.print(filteredMQ137);
+    espSerial.print(",");
+    espSerial.print(moisturePercent);
+    espSerial.print(",");
+    espSerial.println(temp);
+
+    // Serial monitor output
+    Serial.println("----- SENSOR READINGS -----");
+
+    Serial.print("MQ4: ");
+    Serial.println(filteredMQ4);
+
+    Serial.print("MQ135: ");
+    Serial.println(filteredMQ135);
+
+    Serial.print("MQ136: ");
+    Serial.println(filteredMQ136);
+
+    Serial.print("MQ137: ");
+    Serial.println(filteredMQ137);
+
+    Serial.print("Moisture: ");
+    Serial.println(moisturePercent);
+
+    Serial.print("Temperature: ");
+    Serial.println(temp);
+
+    Serial.println("---------------------------");
+
+    delay(1000);
+}
