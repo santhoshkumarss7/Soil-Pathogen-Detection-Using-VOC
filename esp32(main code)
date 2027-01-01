@@ -1,0 +1,277 @@
+#include <WiFi.h>
+#include <WiFiClientSecure.h>
+#include <UniversalTelegramBot.h>
+#include "esp32_model10.h"
+
+// ---------- RANDOM FOREST ----------
+Eloquent::ML::Port::RandomForest soilModel;
+
+// ---------- WIFI ----------
+const char* ssid = "YOUR_WIFI_NAME";
+const char* password = "YOUR_WIFI_PASSWORD";
+
+// ---------- TELEGRAM ----------
+String BOTtoken = "YOUR_NEW_BOT_TOKEN";
+String CHAT_ID = "YOUR_CHAT_ID";
+
+WiFiClientSecure client;
+UniversalTelegramBot bot(BOTtoken, client);
+
+// ---------- LED PINS ----------
+#define RED_LED 25
+#define GREEN_LED 26
+#define YELLOW_LED 27
+
+// ---------- UART PINS ----------
+#define RXD2 16
+#define TXD2 17
+
+// ---------- VARIABLES ----------
+String data;
+int lastPrediction = -1;
+
+float mq4, mq135, mq136, mq137;
+float moisture, temp;
+
+// ---------- LED CONTROL ----------
+void showLED(int result)
+{
+    digitalWrite(RED_LED, LOW);
+    digitalWrite(GREEN_LED, LOW);
+    digitalWrite(YELLOW_LED, LOW);
+
+    if (result == 0)
+        digitalWrite(RED_LED, HIGH);
+
+    else if (result == 1)
+        digitalWrite(GREEN_LED, HIGH);
+
+    else if (result == 2)
+        digitalWrite(YELLOW_LED, HIGH);
+}
+
+// ---------- SOIL STATUS ----------
+String getStatusText(int prediction)
+{
+    if (prediction == 0)
+        return "INFECTED SOIL";
+
+    else if (prediction == 1)
+        return "HEALTHY SOIL";
+
+    else if (prediction == 2)
+        return "STRESSED SOIL";
+
+    return "INVALID DATA";
+}
+
+// ---------- RANDOM FOREST PREDICTION ----------
+int classifySoil(float features[6])
+{
+    return soilModel.predict(features);
+}
+
+// ---------- TELEGRAM ----------
+void sendTelegram(
+    int prediction,
+    float mq4,
+    float mq135,
+    float mq136,
+    float mq137,
+    float moisture,
+    float temp)
+{
+    String message = "SOIL DETECTION RESULT\n\n";
+
+    message += "Status: ";
+    message += getStatusText(prediction);
+    message += "\n\n";
+
+    message += "MQ4: " + String(mq4) + "\n";
+    message += "MQ135: " + String(mq135) + "\n";
+    message += "MQ136: " + String(mq136) + "\n";
+    message += "MQ137: " + String(mq137) + "\n";
+    message += "Moisture: " + String(moisture) + "\n";
+    message += "Temperature: " + String(temp) + " C\n";
+
+    bot.sendMessage(CHAT_ID, message, "");
+
+    Serial.println("Telegram notification sent");
+}
+
+// ---------- DEBUG ----------
+void printResult(int prediction)
+{
+    Serial.println("\n----------------------");
+
+    Serial.print("MQ4: ");
+    Serial.println(mq4);
+
+    Serial.print("MQ135: ");
+    Serial.println(mq135);
+
+    Serial.print("MQ136: ");
+    Serial.println(mq136);
+
+    Serial.print("MQ137: ");
+    Serial.println(mq137);
+
+    Serial.print("Moisture: ");
+    Serial.println(moisture);
+
+    Serial.print("Temperature: ");
+    Serial.println(temp);
+
+    Serial.println("----------------------");
+
+    Serial.print("PREDICTION: ");
+    Serial.println(getStatusText(prediction));
+
+    Serial.println("----------------------");
+}
+
+// ---------- WIFI CONNECTION ----------
+void connectWiFi()
+{
+    WiFi.begin(ssid, password);
+
+    Serial.print("Connecting to WiFi");
+
+    unsigned long startTime = millis();
+
+    while (WiFi.status() != WL_CONNECTED &&
+           millis() - startTime < 20000)
+    {
+        delay(500);
+        Serial.print(".");
+    }
+
+    if (WiFi.status() == WL_CONNECTED)
+    {
+        Serial.println("\nWiFi Connected");
+
+        client.setInsecure();
+
+        bot.sendMessage(
+            CHAT_ID,
+            "ESP32 Soil Detection System Started",
+            "");
+    }
+    else
+    {
+        Serial.println("\nWiFi Connection Failed");
+    }
+}
+
+// ---------- SETUP ----------
+void setup()
+{
+    Serial.begin(115200);
+
+    Serial2.begin(
+        115200,
+        SERIAL_8N1,
+        RXD2,
+        TXD2);
+
+    Serial2.setTimeout(1000);
+
+    pinMode(RED_LED, OUTPUT);
+    pinMode(GREEN_LED, OUTPUT);
+    pinMode(YELLOW_LED, OUTPUT);
+
+    showLED(-1);
+
+    connectWiFi();
+
+    Serial.println("ESP32 Soil Detection Started");
+    Serial.println("Random Forest Model Loaded");
+}
+
+// ---------- MAIN LOOP ----------
+void loop()
+{
+    if (Serial2.available())
+    {
+        data = Serial2.readStringUntil('\n');
+        data.trim();
+
+        int parsed = sscanf(
+            data.c_str(),
+            "%f,%f,%f,%f,%f,%f",
+            &mq4,
+            &mq135,
+            &mq136,
+            &mq137,
+            &moisture,
+            &temp);
+
+        if (parsed == 6)
+        {
+            Serial.println("\nSensor Data Received:");
+            Serial.println(data);
+
+            /*
+             IMPORTANT:
+             Replace this feature mapping with the exact
+             feature order and preprocessing from your
+             Random Forest training notebook.
+            */
+
+            float features[6] = {
+                mq4,
+                mq135,
+                mq136,
+                mq137,
+                moisture,
+                temp
+            };
+
+            int prediction = classifySoil(features);
+
+            if (prediction >= 0 && prediction <= 2)
+            {
+                showLED(prediction);
+
+                printResult(prediction);
+
+                if (prediction != lastPrediction)
+                {
+                    if (WiFi.status() == WL_CONNECTED)
+                    {
+                        sendTelegram(
+                            prediction,
+                            mq4,
+                            mq135,
+                            mq136,
+                            mq137,
+                            moisture,
+                            temp);
+                    }
+
+                    lastPrediction = prediction;
+                }
+            }
+            else
+            {
+                Serial.println("Invalid model prediction");
+                showLED(-1);
+                lastPrediction = -1;
+            }
+        }
+        else
+        {
+            Serial.println("Invalid UART data format");
+            Serial.println(data);
+
+            showLED(-1);
+            lastPrediction = -1;
+        }
+    }
+
+    // Reconnect WiFi if disconnected
+    if (WiFi.status() != WL_CONNECTED)
+    {
+        WiFi.reconnect();
+    }
+}
