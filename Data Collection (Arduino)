@@ -1,0 +1,109 @@
+#include <OneWire.h>
+#include <DallasTemperature.h>
+
+// Sensor pins
+#define MQ4 A0
+#define MQ135 A1
+#define MQ136 A2
+#define MQ137 A3
+#define MOISTURE A4
+
+#define ONE_WIRE_BUS 2
+
+OneWire oneWire(ONE_WIRE_BUS);
+DallasTemperature sensors(&oneWire);
+
+int label = 0;  // 0=Infected, 1=Healthy, 2=Stressed
+
+float oldMQ4 = 0;
+float oldMQ135 = 0;
+float oldMQ136 = 0;
+float oldMQ137 = 0;
+float oldMoisture = 0;
+
+bool firstReading = true;
+
+float readSensor(int pin)
+{
+    long total = 0;
+
+    for (int i = 0; i < 25; i++)
+    {
+        total += analogRead(pin);
+        delay(10);
+    }
+
+    return total / 25.0;
+}
+
+float filterValue(float oldValue, float newValue)
+{
+    return (oldValue * 0.7) + (newValue * 0.3);
+}
+
+void setup()
+{
+    Serial.begin(9600);
+
+    sensors.begin();
+
+    Serial.println("CLEARDATA");
+    Serial.println("LABEL,Time,MQ4,MQ135,MQ136,MQ137,Moisture,Temp,Label");
+
+    delay(1000);
+}
+
+void loop()
+{
+    float mq4 = readSensor(MQ4);
+    float mq135 = readSensor(MQ135);
+    float mq136 = readSensor(MQ136);
+    float mq137 = readSensor(MQ137);
+    float moisture = readSensor(MOISTURE);
+
+    sensors.requestTemperatures();
+    float temp = sensors.getTempCByIndex(0);
+
+    if (firstReading)
+    {
+        oldMQ4 = mq4;
+        oldMQ135 = mq135;
+        oldMQ136 = mq136;
+        oldMQ137 = mq137;
+        oldMoisture = moisture;
+
+        firstReading = false;
+    }
+    else
+    {
+        mq4 = filterValue(oldMQ4, mq4);
+        mq135 = filterValue(oldMQ135, mq135);
+        mq136 = filterValue(oldMQ136, mq136);
+        mq137 = filterValue(oldMQ137, mq137);
+        moisture = filterValue(oldMoisture, moisture);
+    }
+
+    oldMQ4 = mq4;
+    oldMQ135 = mq135;
+    oldMQ136 = mq136;
+    oldMQ137 = mq137;
+    oldMoisture = moisture;
+
+    // PLX-DAQ output
+    Serial.print("DATA,TIME,");
+    Serial.print(mq4);
+    Serial.print(",");
+    Serial.print(mq135);
+    Serial.print(",");
+    Serial.print(mq136);
+    Serial.print(",");
+    Serial.print(mq137);
+    Serial.print(",");
+    Serial.print(moisture);
+    Serial.print(",");
+    Serial.print(temp);
+    Serial.print(",");
+    Serial.println(label);
+
+    delay(1000);
+}
