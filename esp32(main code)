@@ -211,13 +211,6 @@ void loop()
             Serial.println("\nSensor Data Received:");
             Serial.println(data);
 
-            /*
-             IMPORTANT:
-             Replace this feature mapping with the exact
-             feature order and preprocessing from your
-             Random Forest training notebook.
-            */
-
             float features[6] = {
                 mq4,
                 mq135,
